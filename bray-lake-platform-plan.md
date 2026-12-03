@@ -44,13 +44,29 @@ small and maintainable, and each new lake becomes mostly a config file plus data
 | **Videos, reports, educational resources, project updates** | MLSA's existing website (if any), YouTube, and a headless CMS (Decap, Directus, Payload) or WordPress. | A content model (resources, reports, updates, videos) and a resource library with download tracking. |
 | **Engagement metrics / KPIs** | Plausible or Umami (privacy-friendly analytics, can be self-hosted), or GA4. The iNaturalist API gives project counts. | A small "impact dashboard" page that pulls each KPI automatically, to support grant reporting. |
 
-### Notes on Esri licensing
-- The Esri Nonprofit Program offers discounted ArcGIS Online and Pro licences on 1-year terms. Get
-  current Canadian pricing from Esri Canada (nonprofit_inquiry@esri.com). Universities aren't
-  eligible for that program, but they usually already have campus ArcGIS licences.
-- **Ask:** does MLSA, or a consortium university (Nipissing, Laurentian, Ontario Tech), already
-  have an ArcGIS Online organization? If yes, Option A becomes much cheaper. Academic licence
-  terms for a public community portal need checking, though.
+### Notes on Esri licensing (researched December 3, 2026)
+- **Esri Canada runs its own Nonprofit Organization Program.** Eligibility: a non-profit or
+  charity registered with the CRA, operating not-for-profit, with a specific conservation,
+  humanitarian or community-service mission. **MLSA should qualify.** Not eligible: commercial,
+  government, economic-development and education institutions (schools and universities).
+  Esri Canada decides eligibility case by case.
+- **Pricing is not public in Canada.** Esri's US nonprofit flyer lists **$100 USD per year each
+  for ArcGIS Online and ArcGIS Pro**, and $2,000 per year for ArcGIS Enterprise (per 16-core
+  licence). The flyer's layout makes it unclear exactly which item each price applies to, and
+  how many user types and credits are included is not confirmed. Third-party sites quote the same
+  $100/year figure, so it is consistent but unverified for Canada.
+- **Don't use regular commercial pricing as a stand-in.** Without the program, an ArcGIS Online
+  Creator user is roughly $550–760 USD per user per year. Esri Canada's individual/personal plans
+  explicitly exclude use for nonprofits, so they aren't an option.
+- **Budget line for the grant:** about $150–500 CAD/year for ArcGIS (nonprofit rate plus a
+  buffer for credits), pending Esri Canada's quote. Have MLSA apply early, because approval takes
+  time. Contact: nonprofit_inquiry@esri.com, or Esri Canada directly.
+- **Credits:** hosted feature storage, scheduled ArcGIS Notebooks and Data Pipelines all consume
+  credits. Bray Lake's data volumes are small, so storage is cheap. Avoid running the sync jobs
+  inside ArcGIS (see §3a).
+- **University partners** aren't eligible for the nonprofit program, but usually have campus
+  licences. Whether those licence terms allow a public community portal is unclear, so it's
+  safer for the portal's ArcGIS org to be **MLSA's own**.
 
 ---
 
@@ -91,6 +107,68 @@ small and maintainable, and each new lake becomes mostly a config file plus data
   water-monitoring platforms (which raises the KPI numbers), and the "template" story the grant
   wants is real. University partners can still embed ArcGIS StoryMaps if they prefer.
 - **Effort:** ~300–450 hours (breakdown below).
+
+---
+
+## 3a. How the API fetches integrate (applies to all options)
+
+**Principle: fetch once, on a schedule, outside the front end, and publish normalized data that
+any front end can use.** Don't have the browser call iNaturalist or DataStream directly on every
+page load. That runs into rate limits (~60 requests/minute on iNaturalist), slows pages down, and
+breaks when an upstream service has an outage.
+
+```
+                      ┌──────────────────────────── nightly / weekly ETL job ────────────────────────────┐
+ iNaturalist API ───► │ fetch → normalize to common schema → validate → diff → write GeoJSON/JSON + CSV │
+ Lake Partner CSVs ─► │ (Python, e.g. pyinaturalist + pandas/geopandas; runs in GitHub Actions or cron)  │
+ DataStream ────────► │                                                                                    │
+ MLSA spreadsheets ─► └──────────────┬────────────────────────────────────────┬──────────────────────────┘
+                                     │                                        │
+                    (a) static files on CDN / object store     (b) ArcGIS API for Python pushes the
+                        e.g. /data/bray/inat.geojson               same data into hosted feature layers
+                                     │                                        │
+                       Custom site (MapLibre) reads directly     ArcGIS Map Viewer, StoryMaps,
+                       ArcGIS can also add the URL as a layer    Experience Builder, Dashboards, Hub
+```
+
+### Per source
+| Source | How to fetch | Cadence | Notes |
+|---|---|---|---|
+| **iNaturalist** | API v1 `GET /observations?project_id=<bray-lake>&updated_since=<last_run>&per_page=200`, paged by `id_above`. Python: `pyinaturalist` (has built-in rate limiting). | Nightly, incremental | Store observation ID, taxon, date, public lat/long, `geoprivacy`/`obscured`, photo URLs and license codes, and the observer's login (for attribution). Use `/observations/species_counts` and project stats for the KPIs. Drop photos without a CC licence from galleries. |
+| **Lake Partner Program** | Download the TP and Secchi CSVs from data.ontario.ca and filter to Bray Lake's station IDs. | Yearly (the data is published once a year), check monthly | Pin the resource URLs and alert if the schema changes. Keep raw copies in the repo for reproducibility. |
+| **DataStream** | DataStream API (needs an API key; request one from the DataStream team) or a CSV export. | Weekly / after sampling | Also recommend MLSA **upload** its own sampling there, so DataStream is the single source of truth for MLSA water data. |
+| **MLSA's own data** | Google Sheet or CSV with a fixed template, read by the ETL job. | On change | Validate types, units and station IDs, and fail loudly on bad rows. |
+| **Community photos** | Custom: written straight to the submissions DB. Survey123 route: the survey *is* the hosted layer. | Real time | Only *approved* records get exported to the public layer. |
+
+### Getting the data into ArcGIS (if MLSA or partners use it)
+1. **Live URL layer (zero credits, simplest).** Host the ETL output as GeoJSON or CSV over HTTPS
+   with CORS enabled, add it in Map Viewer *by URL*, and set "Automatically refresh layer." Every
+   map open reads the latest file. Downsides: limited server-side filtering and styling, and it
+   works less smoothly in Dashboards and some Experience Builder widgets.
+2. **Hosted feature layer updated by script (recommended for StoryMaps/Dashboards).** The same
+   ETL job uses the **ArcGIS API for Python** to `append`/`edit_features` (incremental upserts on
+   the iNaturalist observation ID) or `overwrite` the layer (small datasets like water quality).
+   It authenticates with a dedicated MLSA service user. Compute runs outside Esri, so it costs no
+   credits. Only storage uses credits, and that's minimal at this scale.
+3. **Run the sync inside ArcGIS** (scheduled ArcGIS Notebook or Data Pipelines). Fewer moving
+   parts, but it **consumes credits per run**, ties the logic to Esri, and makes the multi-lake
+   template harder. Avoid unless MLSA wants zero non-Esri infrastructure.
+
+Note: a hosted feature layer created *from* a URL is a one-time snapshot and does **not** update
+itself, which is why option 2 exists.
+
+### Why this design helps the template goal
+- One ETL codebase, parameterized per lake (`lakes/deer.yaml` → iNaturalist project ID, LPP
+  station IDs, watershed polygon).
+- The output schema is the contract: the custom site, ArcGIS, the KPI dashboard and researchers
+  (CSV downloads) all read the same files.
+- Every run is logged and versioned (git history of the data), which gives an audit trail for
+  grant reporting ("N observations integrated as of date X").
+- Upstream outages don't take the site down; it serves the last good snapshot.
+
+### Effort impact
+Already covered in workstreams 3–4 of the estimate. Supporting **both** the static output and the
+ArcGIS hosted-layer push adds roughly **10–20 hours**.
 
 ---
 
@@ -243,6 +321,12 @@ the final report.
 - iNaturalist API rate-limit discussion: https://forum.inaturalist.org/t/discrepancy-between-documented-rate-limit-observed-rate-limit/8612
 - pyinaturalist rate-limit notes: https://pyinaturalist.readthedocs.io/en/stable/user_guide/advanced.html
 - Esri Nonprofit Program: https://www.esri.com/en-us/industries/nonprofit/nonprofit-program/details
+- Esri Canada Nonprofit Organization Program (eligibility): https://www.esri.ca/en-ca/about/sustainable-prosperity/nonprofit-program
+- Esri nonprofit pricing flyer (US): https://www.esri.com/content/dam/esrisites/en-us/media/fliers/nonprofit-program-pricing.pdf
+- ArcGIS Online user-type pricing: https://www.esri.com/en-us/arcgis/products/user-types/buy
+- Esri Canada ArcGIS Online store (personal-licence restrictions): https://www.esri.ca/en-ca/store/products/buy/arcgis-online
+- ArcGIS auto-updating CSV/GeoJSON layers: https://www.esri.com/arcgis-blog/products/arcgis-online/mapping/auto-update-csv-geojson-georss
+- ArcGIS Online refresh interval: https://doc.arcgis.com/en/arcgis-online/create-maps/set-refresh-interval-mv.htm
 - Esri nonprofit eligibility: https://www.esri.com/en-us/industries/sustainability/nonprofit-program/eligibility
 
 *The estimates are preliminary, for grant-budgeting purposes only. Revisit them after discovery,
