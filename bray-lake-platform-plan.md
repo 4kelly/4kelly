@@ -23,10 +23,13 @@ Survey123 + Experience Builder). It can do nearly everything with little code, b
 licensing, credit costs and vendor lock-in, and it is harder to turn into a reusable multi-lake
 template.
 
-**Recommendation: a hybrid approach (Option C below).** Build a lightweight, config-driven web
-app that pulls data from existing community-science platforms rather than rebuilding them.
-Residents keep using the tools they already know, such as iNaturalist. The custom code stays
-small and maintainable, and each new lake becomes mostly a config file plus data.
+**Recommendation: an open-source, config-driven template (Option C below), with no ArcGIS
+dependency.** Build a lightweight web app on open-source tools (MapLibre, Astro, PostGIS) that
+pulls data from existing free community-science platforms rather than rebuilding them. Residents
+keep using the tools they already know, such as iNaturalist. The custom code stays small and
+maintainable, there are no licence renewals, and each new lake becomes mostly a config file plus
+data. ArcGIS users at partner universities can still use the data through open GeoJSON/CSV URLs
+(§3a).
 
 ---
 
@@ -44,7 +47,8 @@ small and maintainable, and each new lake becomes mostly a config file plus data
 | **Videos, reports, educational resources, project updates** | MLSA's existing website (if any), YouTube, and a headless CMS (Decap, Directus, Payload) or WordPress. | A content model (resources, reports, updates, videos) and a resource library with download tracking. |
 | **Engagement metrics / KPIs** | Plausible or Umami (privacy-friendly analytics, can be self-hosted), or GA4. The iNaturalist API gives project counts. | A small "impact dashboard" page that pulls each KPI automatically, to support grant reporting. |
 
-### Notes on Esri licensing (researched December 3, 2026)
+### Notes on Esri licensing (researched December 3, 2026; considered, not recommended)
+Kept for reference, in case MLSA or a reviewer asks why ArcGIS wasn't used.
 - **Esri Canada runs its own Nonprofit Organization Program.** Eligibility: a non-profit or
   charity registered with the CRA, operating not-for-profit, with a specific conservation,
   humanitarian or community-service mission. **MLSA should qualify.** Not eligible: commercial,
@@ -63,7 +67,7 @@ small and maintainable, and each new lake becomes mostly a config file plus data
   time. Contact: nonprofit_inquiry@esri.com, or Esri Canada directly.
 - **Credits:** hosted feature storage, scheduled ArcGIS Notebooks and Data Pipelines all consume
   credits. Bray Lake's data volumes are small, so storage is cheap. Avoid running the sync jobs
-  inside ArcGIS (see §3a).
+  inside ArcGIS if ArcGIS is ever used.
 - **University partners** aren't eligible for the nonprofit program, but usually have campus
   licences. Whether those licence terms allow a public community portal is unclear, so it's
   safer for the portal's ArcGIS org to be **MLSA's own**.
@@ -90,7 +94,10 @@ small and maintainable, and each new lake becomes mostly a config file plus data
   the grant ends.
 - **Effort:** ~450–650 hours.
 
-### Option C (recommended): Hybrid, config-driven template
+### Option C (recommended): Open-source, config-driven template
+Unlike Option B, this doesn't rebuild what free platforms already do well (iNaturalist,
+DataStream, Lake Partner). It builds only the glue, the front end and the submission workflow.
+
 - **Front end:** static-first site (e.g., Astro, or Next.js with static export) plus MapLibre GL JS
   and a lightweight chart library. Each lake is a `lakes/<lake>.yaml` config: bounds, layers,
   stations, iNaturalist project ID, branding.
@@ -99,14 +106,44 @@ small and maintainable, and each new lake becomes mostly a config file plus data
   page load.
 - **Dynamic pieces:** a managed Postgres + storage + auth service (e.g., Supabase in a Canadian
   region) only for community photo submissions and moderation.
-- **Content:** a headless CMS (Decap, Directus or Payload) for stories, resources, videos and
-  updates.
+- **Content:** a git-based CMS (Decap or Keystatic) so MLSA staff and students can edit stories,
+  resources, videos and updates without touching code.
 - **Media:** images in object storage behind a CDN; videos on YouTube or Vimeo.
 - **Analytics:** Plausible or Umami, plus an automated KPI page.
-- **Pros:** low hosting cost, small custom surface area, residents keep using iNaturalist and
-  water-monitoring platforms (which raises the KPI numbers), and the "template" story the grant
-  wants is real. University partners can still embed ArcGIS StoryMaps if they prefer.
+- **Pros:** no licences, low hosting cost, small custom surface area, residents keep using
+  iNaturalist and water-monitoring platforms (which raises the KPI numbers), and the "template"
+  story the grant wants is real. Open data URLs let ArcGIS-using partners consume everything
+  without MLSA needing an Esri account.
+- **Cons:** no ArcGIS StoryMaps-level no-code authoring for university GIS staff, and maintenance
+  falls on a developer rather than a vendor (mitigated by the retainer and handover docs).
 - **Effort:** ~300–450 hours (breakdown below).
+
+#### Proposed stack
+| Layer | Choice | Why / alternatives |
+|---|---|---|
+| Site framework | **Astro** (static output, MDX content collections, islands for interactive parts) | Fast, cheap to host, and content lives as files. Alt: SvelteKit or Next.js static export. |
+| Map | **MapLibre GL JS** | Open-source vector maps, the standard Mapbox GL fork. Alt: Leaflet for simpler needs. |
+| Basemap | **Protomaps PMTiles** (a single file on object storage, no tile server) or **OpenFreeMap** | No per-view fees. OpenStreetMap data, attribution required. |
+| Lake / watershed layers | Ontario GeoHub data → clip with GDAL/geopandas → **tippecanoe** → PMTiles or GeoJSON | Built once per lake by a script, so it fits the template. |
+| Aerial imagery (optional) | Ontario imagery services (check terms) or EOX Sentinel-2 cloudless | Confirm licence terms before committing. |
+| Charts | **Observable Plot** or ECharts | Time series for phosphorus and Secchi depth, with guideline lines. |
+| Story maps | **MDX stories + Scrollama + MapLibre** ("scrollytelling") | Replaces ArcGIS StoryMaps: authors write Markdown with map "steps" (fly to, show layer). |
+| CMS | **Decap CMS** or **Keystatic** (git-based, free) | MLSA edits through a web UI, and every edit is a git commit. |
+| Submissions + moderation | **Supabase** (Postgres/PostGIS, storage, auth, row-level security; Canadian region) + a small admin page | Alt (less code): **KoBoToolbox** form, with the ETL pulling only records marked "approved" through the Kobo API. |
+| Media | **Cloudflare R2** or Backblaze B2 behind a CDN; **YouTube/Vimeo** for video | Cheap storage with low or no egress fees. |
+| ETL | **Python** (pyinaturalist, pandas, geopandas) on **GitHub Actions** cron | Free at this scale. Data versioned in git. |
+| Hosting | **Cloudflare Pages** or Netlify | Free or near-free for static sites. |
+| Analytics | **Plausible** (hosted) or **Umami** (self-hosted) | No cookie banner needed. Feeds the KPI page. |
+
+#### What replaces each ArcGIS piece
+| ArcGIS piece | Open-source replacement |
+|---|---|
+| ArcGIS Hub / Experience Builder | Astro site + MapLibre |
+| StoryMaps | MDX + Scrollama scrollytelling component |
+| Survey123 | Supabase form + moderation UI, or KoBoToolbox |
+| Hosted feature layers | Versioned GeoJSON/CSV from the ETL, plus PostGIS for submissions |
+| Dashboards | KPI page built with Observable Plot from ETL + analytics data |
+| Living Atlas basemaps | Protomaps / OpenFreeMap + Ontario GeoHub open data |
 
 ---
 
@@ -124,11 +161,11 @@ breaks when an upstream service has an outage.
  DataStream ────────► │                                                                                    │
  MLSA spreadsheets ─► └──────────────┬────────────────────────────────────────┬──────────────────────────┘
                                      │                                        │
-                    (a) static files on CDN / object store     (b) ArcGIS API for Python pushes the
-                        e.g. /data/bray/inat.geojson               same data into hosted feature layers
+                    (a) static files on CDN / object store     (b) public "open data" URLs + CSV
+                        e.g. /data/bray/inat.geojson               downloads for researchers
                                      │                                        │
-                       Custom site (MapLibre) reads directly     ArcGIS Map Viewer, StoryMaps,
-                       ArcGIS can also add the URL as a layer    Experience Builder, Dashboards, Hub
+                       Custom site (MapLibre) reads directly     Partners' tools: QGIS, R/Python,
+                                                                 ArcGIS (add layer by URL)
 ```
 
 ### Per source
@@ -138,37 +175,28 @@ breaks when an upstream service has an outage.
 | **Lake Partner Program** | Download the TP and Secchi CSVs from data.ontario.ca and filter to Bray Lake's station IDs. | Yearly (the data is published once a year), check monthly | Pin the resource URLs and alert if the schema changes. Keep raw copies in the repo for reproducibility. |
 | **DataStream** | DataStream API (needs an API key; request one from the DataStream team) or a CSV export. | Weekly / after sampling | Also recommend MLSA **upload** its own sampling there, so DataStream is the single source of truth for MLSA water data. |
 | **MLSA's own data** | Google Sheet or CSV with a fixed template, read by the ETL job. | On change | Validate types, units and station IDs, and fail loudly on bad rows. |
-| **Community photos** | Custom: written straight to the submissions DB. Survey123 route: the survey *is* the hosted layer. | Real time | Only *approved* records get exported to the public layer. |
+| **Community photos** | Custom: written straight to the submissions DB (Supabase). KoBoToolbox route: the ETL pulls approved submissions through the Kobo API. | Real time (custom) / nightly (Kobo) | Only *approved* records get exported to the public layer. |
 
-### Getting the data into ArcGIS (if MLSA or partners use it)
-1. **Live URL layer (zero credits, simplest).** Host the ETL output as GeoJSON or CSV over HTTPS
-   with CORS enabled, add it in Map Viewer *by URL*, and set "Automatically refresh layer." Every
-   map open reads the latest file. Downsides: limited server-side filtering and styling, and it
-   works less smoothly in Dashboards and some Experience Builder widgets.
-2. **Hosted feature layer updated by script (recommended for StoryMaps/Dashboards).** The same
-   ETL job uses the **ArcGIS API for Python** to `append`/`edit_features` (incremental upserts on
-   the iNaturalist observation ID) or `overwrite` the layer (small datasets like water quality).
-   It authenticates with a dedicated MLSA service user. Compute runs outside Esri, so it costs no
-   credits. Only storage uses credits, and that's minimal at this scale.
-3. **Run the sync inside ArcGIS** (scheduled ArcGIS Notebook or Data Pipelines). Fewer moving
-   parts, but it **consumes credits per run**, ties the logic to Esri, and makes the multi-lake
-   template harder. Avoid unless MLSA wants zero non-Esri infrastructure.
-
-Note: a hosted feature layer created *from* a URL is a one-time snapshot and does **not** update
-itself, which is why option 2 exists.
+### Interop for partners who use ArcGIS (no Esri account needed by MLSA)
+University partners can consume the published GeoJSON/CSV URLs directly: in ArcGIS Online, *Add
+layer from URL* with "Automatically refresh layer" turned on re-reads the file on each map open.
+QGIS, R and Python users can do the same. The files must be served over HTTPS with CORS enabled.
+If a partner later wants the data as a hosted feature layer in *their own* ArcGIS org, a small
+optional step can push it there with the ArcGIS API for Python, at their cost. That isn't in the
+base scope.
 
 ### Why this design helps the template goal
 - One ETL codebase, parameterized per lake (`lakes/deer.yaml` → iNaturalist project ID, LPP
   station IDs, watershed polygon).
-- The output schema is the contract: the custom site, ArcGIS, the KPI dashboard and researchers
-  (CSV downloads) all read the same files.
+- The output schema is the contract: the custom site, the KPI dashboard, partners' GIS tools and
+  researchers (CSV downloads) all read the same files.
 - Every run is logged and versioned (git history of the data), which gives an audit trail for
   grant reporting ("N observations integrated as of date X").
 - Upstream outages don't take the site down; it serves the last good snapshot.
 
 ### Effort impact
-Already covered in workstreams 3–4 of the estimate. Supporting **both** the static output and the
-ArcGIS hosted-layer push adds roughly **10–20 hours**.
+Already covered in workstreams 3–4 of the estimate. Publishing the open-data URLs and CSV
+downloads adds only a few hours. The ArcGIS push isn't needed.
 
 ---
 
@@ -203,9 +231,11 @@ and scope.
 | **Standard + contingency** | All items, plus 15% contingency | **$44,000–63,000** | Recommended line item for a 2027–2029 grant. |
 
 **Recurring operating costs (per year, approximate):**
-- Hosting, database, storage and CDN: $300–1,500
+- Hosting, database, storage and CDN: $300–1,500 (e.g., Supabase Pro ≈ $25 USD/month; Cloudflare
+  Pages free tier; R2 storage pennies per GB)
 - Domain, email and analytics: $100–300
-- Optional Wildlife Insights tier or Esri licences: confirm with vendors
+- **No GIS licence fees** (open-source stack)
+- Optional Wildlife Insights tier: confirm with the vendor
 - Maintenance retainer (updates, data refresh checks, moderation support), about 4–6 h/month:
   **$5,000–8,000/yr**. Grant reviewers like to see a sustainability line.
 
@@ -276,7 +306,8 @@ the final report.
 
 1. What water-quality data exists for Bray Lake besides the Lake Partner Program (MLSA's own
    sampling, university datasets), and in what format?
-2. Does MLSA or a partner university already have ArcGIS Online, a website/CMS, or a domain?
+2. Does MLSA already have a website/CMS or a domain? Do partner universities use ArcGIS or QGIS
+   (so open-data formats can match what they use)?
 3. Are there existing wildlife cameras? Roughly how many images per season, and who curates them?
 4. Who will moderate submissions and maintain content after launch?
 5. Is French-language content required?
@@ -293,11 +324,13 @@ the final report.
 > hosting and maintenance about $5,000–9,000/year. Each additional lake (Deer Lake, Lake Scugog)
 > is estimated at $8,000–15,000 once the template exists.
 >
-> **2. Recommended platforms:** An open, template-based web map (MapLibre) that pulls from
-> established community-science platforms rather than duplicating them: **iNaturalist** (a
-> dedicated Bray Lake project), the **Ontario Lake Partner Program** and **DataStream** for water
-> quality, Ontario GeoHub base data, and a moderated photo-submission tool. ArcGIS
-> StoryMaps/Survey123 can be integrated if a partner already holds Esri licences.
+> **2. Recommended platforms:** An open-source, template-based web platform (MapLibre mapping,
+> no software licence fees) that pulls from established community-science platforms rather than
+> duplicating them: **iNaturalist** (a dedicated Bray Lake project), the **Ontario Lake Partner
+> Program** and **DataStream** for water quality, Ontario GeoHub base data, and a moderated
+> photo-submission tool. All data is also published as open downloads, so university partners can
+> use it directly in their own GIS tools (ArcGIS, QGIS, R). Because nothing is licensed, the
+> template can be copied to Deer Lake and Lake Scugog at no software cost.
 >
 > **3. Development time:** About 6–8 months, with a public beta targeted for the 2027 summer
 > field season and full launch by fall 2027. Operation and expansion run through 2028–2029.
